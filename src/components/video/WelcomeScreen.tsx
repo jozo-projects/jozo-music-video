@@ -1,5 +1,5 @@
 import React from "react";
-import welcomeBackground from "../../assets/member-poster-final.png";
+import welcomeBackground from "../../assets/year-end-promotion.jpg";
 
 const WelcomeScreen: React.FC = () => {
   return (
@@ -17,7 +17,7 @@ const WelcomeScreen: React.FC = () => {
       <div className="absolute inset-0 flex items-center justify-center">
         <img
           src={welcomeBackground}
-          alt="Đăng ký thành viên Jozo"
+          alt="Ưu đãi cuối năm tháng 12 tại Jozo"
           className="max-h-full max-w-full object-contain drop-shadow-2xl"
         />
       </div>
