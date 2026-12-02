@@ -73,6 +73,7 @@ function toNowPlaying(obj: Record<string, unknown>): NowPlayingData | null {
   const hls_url = pickString(obj, ["hls_url", "hlsUrl"]);
   const media_id = pickString(obj, ["media_id", "mediaId"]);
   const media_status = pickString(obj, ["media_status", "mediaStatus"]);
+  const playback_id = pickString(obj, ["playback_id"]);
 
   return {
     video_id,
@@ -83,6 +84,7 @@ function toNowPlaying(obj: Record<string, unknown>): NowPlayingData | null {
     currentTime,
     timestamp,
     position_timestamp: Number.isFinite(obj.position_timestamp) ? Number(obj.position_timestamp) : Date.now(),
+    ...(playback_id ? { playback_id } : {}),
     ...(hls_url ? { hls_url } : {}),
     ...(media_id ? { media_id } : {}),
     ...(media_status ? { media_status } : {}),

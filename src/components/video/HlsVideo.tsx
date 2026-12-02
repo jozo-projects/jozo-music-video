@@ -36,6 +36,7 @@ const HlsVideo = forwardRef<HTMLVideoElement, HlsVideoProps>(
     useEffect(() => {
       const video = videoRef.current;
       if (!video || !url) return;
+      const endedForInstance = onEnded;
       setRetryIdentity(null);
       const playback = createHlsPlayback({
         video, url,
@@ -43,7 +44,7 @@ const HlsVideo = forwardRef<HTMLVideoElement, HlsVideoProps>(
         initialPosition: initialPositionRef.current,
         isCurrent: () => currentIdentity.current === identity,
         onReady: () => callbacks.current.onLoadedData?.(),
-        onEnded: () => callbacks.current.onEnded?.(),
+        onEnded: () => endedForInstance?.(),
         onUnsupported: () => callbacks.current.onError?.(
           new Event("error") as unknown as React.SyntheticEvent<HTMLVideoElement, Event>
         ),

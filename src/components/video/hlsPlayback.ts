@@ -154,7 +154,7 @@ export function createHlsPlayback(options: PlaybackOptions) {
     };
     const notifyEnded = () => {
       if (!attemptReady || ended) return;
-      const atEnd = video.ended || (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime >= video.duration - 0.75);
+      const atEnd = video.ended || (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime >= video.duration);
       if (!atEnd) return;
       finish();
     };
@@ -188,7 +188,7 @@ export function createHlsPlayback(options: PlaybackOptions) {
         canStart = true;
         play(token);
       });
-      hls.on(Hls.Events.MEDIA_ENDED, () => { if (valid()) notifyEnded(); });
+
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (valid() && data.fatal) recover("hls-fatal");
       });

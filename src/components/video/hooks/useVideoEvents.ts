@@ -42,10 +42,8 @@ interface UseVideoEventsProps {
   setIsChangingSong: React.Dispatch<React.SetStateAction<boolean>>;
   playerRef: React.RefObject<YouTubePlayerRef>;
   backupVideoRef: React.RefObject<HTMLVideoElement>;
-  handleBackupVideoEnd: () => void; // Giữ lại vì có thể cần trong tương lai
   backupState: BackupState;
   setBackupState: React.Dispatch<React.SetStateAction<BackupState>>;
-  onSongEnded?: () => void; // Thêm callback tùy chọn khi bài hát kết thúc
   /** Không reset backup/HLS khi socket đổi bài (chế độ test HLS). */
   hlsOnlyMode?: boolean;
 }
@@ -59,10 +57,8 @@ export function useVideoEvents({
   setIsChangingSong,
   playerRef,
   backupVideoRef,
-  handleBackupVideoEnd, // Giữ lại để không phá vỡ API của hook
   backupState,
   setBackupState,
-  onSongEnded,
   hlsOnlyMode = false,
 }: UseVideoEventsProps) {
   // Create refs to store the latest values without triggering re-renders
@@ -440,50 +436,6 @@ export function useVideoEvents({
     };
   }, [socket, applySongBackup, hlsOnlyMode, backupVideoRef, playerRef, setBackupState, setIsChangingSong, setVideoState, videoStateRef]);
 
-  // Video end handler
-  const handleVideoEnd = useCallback(() => {
-    const socket = socketRef.current;
-    const videoState = videoStateRef.current;
-    const roomId = roomIdRef.current;
-    const backupState = backupStateRef.current;
-
-    if (!videoState.nowPlayingData || !socket) {
-      devLog("Cannot handle video end: missing data or socket");
-      return;
-    }
-
-    try {
-      devLog("Video ended: sending song_ended event");
-
-      if (
-        backupState.backupUrl &&
-        backupState.backupVideoReady &&
-        backupVideoRef.current
-      ) {
-        // For backup video, handle separately to avoid double-events
-        // Logic is in the component
-        handleBackupVideoEnd();
-      } else {
-        // For YouTube player
-        socket.emit("song_ended", {
-          roomId,
-          videoId: videoState.nowPlayingData.video_id,
-        });
-      }
-
-      // Gọi callback nếu được cung cấp
-      if (onSongEnded) {
-        onSongEnded();
-      }
-    } catch (e) {
-      devError("Error handling video end:", e);
-    }
-  }, [
-    backupVideoRef,
-    handleBackupVideoEnd,
-    onSongEnded,
-    videoStateRef,
-  ]);
 
   // Handle time updates - cải thiện logic sync và giảm overhead
   const handleTimeUpdate = useCallback(() => {
@@ -497,23 +449,10 @@ export function useVideoEvents({
     // Handle for backup video
     if (backupState.backupUrl && backupVideoRef.current) {
       const currentTime = backupVideoRef.current.currentTime;
-      const rawDuration = backupVideoRef.current.duration;
+      const duration = backupVideoRef.current.duration;
       // Metadata is absent again while HLS starts/reloads; zero/NaN is not EOF.
-      if (!Number.isFinite(rawDuration) || rawDuration <= 0 || !Number.isFinite(currentTime) || currentTime < 0) return;
-      const duration = Math.max(0, rawDuration - 1.5);
+      if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime) || currentTime < 0) return;
       const isPlaying = !backupVideoRef.current.paused;
-
-      if (currentTime >= duration) {
-        if (typeof handleBackupVideoEnd === "function") {
-          handleBackupVideoEnd();
-        } else {
-          socket.emit("song_ended", {
-            roomId,
-            videoId: videoState.currentVideoId,
-          });
-        }
-        return;
-      }
 
       const timeDiff = Math.abs(currentTime - lastTimeRef.current.currentTime);
       const stateChanged = isPlaying !== lastTimeRef.current.isPlaying;
@@ -576,14 +515,6 @@ export function useVideoEvents({
         return;
       }
 
-      if (currentTime >= duration) {
-        socket.emit("song_ended", {
-          roomId,
-          videoId: videoData.video_id,
-        });
-        return;
-      }
-
       const timeDiff = Math.abs(currentTime - lastTimeRef.current.currentTime);
       const stateChanged =
         !videoState.isPaused !== lastTimeRef.current.isPlaying;
@@ -612,7 +543,7 @@ export function useVideoEvents({
     } catch (error) {
       devError("Error accessing YouTube player methods:", error);
     }
-  }, [backupVideoRef, playerRef, handleBackupVideoEnd, videoStateRef]);
+  }, [backupVideoRef, playerRef, videoStateRef]);
 
   // Set up time update interval ổn định, đủ thưa để không spam postMessage vào iframe.
   useEffect(() => {
@@ -631,77 +562,5 @@ export function useVideoEvents({
     lastTimeRef.current = { currentTime: 0, isPlaying: false };
   }, [videoState.nowPlayingData?.video_id, backupState.backupUrl]);
 
-  // Video state change handler
-  const handleStateChange = useCallback(
-    (event: { data: number; target?: any }) => {
-      const socket = socketRef.current;
-      const roomId = roomIdRef.current;
-
-      if (!playerRef.current || !socket) return;
-
-      type YouTubePlayerState = {
-        UNSTARTED: number;
-        ENDED: number;
-        PLAYING: number;
-        PAUSED: number;
-        BUFFERING: number;
-        CUED: number;
-      };
-
-      const YT: { PlayerState: YouTubePlayerState } = (window as any).YT;
-      devLog("YouTube State Change:", event.data);
-
-      try {
-        if (event.data === YT.PlayerState.PLAYING) {
-          setIsChangingSong(false);
-        }
-
-        switch (event.data) {
-          case YT.PlayerState.PLAYING:
-            setVideoState((prev) => ({
-              ...prev,
-              isBuffering: false,
-              isPaused: false,
-            }));
-
-            socket.emit("video_event", {
-              roomId,
-              event: "play",
-              videoId: playerRef.current.getVideoData().video_id,
-              currentTime: playerRef.current.getCurrentTime(),
-              seconds: playerRef.current.getCurrentTime(),
-            });
-            break;
-
-          case YT.PlayerState.BUFFERING:
-            setVideoState((prev) => ({ ...prev, isBuffering: true }));
-            break;
-
-          case YT.PlayerState.PAUSED:
-            setVideoState((prev) => ({ ...prev, isPaused: true }));
-            socket.emit("video_event", {
-              roomId,
-              event: "pause",
-              videoId: playerRef.current.getVideoData().video_id,
-              currentTime: playerRef.current.getCurrentTime(),
-              seconds: playerRef.current.getCurrentTime(),
-            });
-            break;
-
-          case YT.PlayerState.ENDED:
-            handleVideoEnd();
-            break;
-        }
-      } catch (error) {
-        devError("Error in handleStateChange:", error);
-      }
-    },
-    [setIsChangingSong, setVideoState, handleVideoEnd, playerRef]
-  );
-
-  return {
-    handleVideoEnd,
-    handleTimeUpdate,
-    handleStateChange, // Export để sử dụng trong VideoPlayer.tsx
-  };
+  return { handleTimeUpdate };
 }

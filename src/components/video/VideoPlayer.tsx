@@ -247,20 +247,19 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
     : "";
 
   const emitSongEnded = useCallback(() => {
-    if (!socket || !videoState.nowPlayingData?.video_id) return;
-    const videoId = videoState.nowPlayingData.video_id;
-    const playbackKey = songPlaybackKey(videoState.nowPlayingData);
+    const song = videoState.nowPlayingData;
+    const active = playbackStateRef.current.nowPlayingData;
+    if (!socket || !song?.video_id || !song.playback_id || !active ||
+        active.video_id !== song.video_id || active.playback_id !== song.playback_id) return;
+    const videoId = song.video_id;
+    const playbackKey = songPlaybackKey(song);
     if (songEndedForRef.current === playbackKey) return;
     songEndedForRef.current = playbackKey;
-    socket.emit("song_ended", { roomId, videoId });
+    socket.emit("song_ended", { roomId, videoId, playbackId: song.playback_id });
   }, [socket, videoState.nowPlayingData, roomId]);
 
   const handleBackupVideoEnd = useCallback(() => {
-    const video = backupVideoRef.current;
-    const duration = video?.duration ?? 0;
-    const currentTime = video?.currentTime ?? 0;
-    const finite = Number.isFinite(duration) && duration > 0;
-    if (finite && currentTime < duration - 1.5) return;
+    if (!backupVideoRef.current?.ended) return;
     emitSongEnded();
     // backupVideoRef được destructure sau, nhưng forward-reference OK
     // vì callback chỉ được gọi sau khi useBackupVideo đã chạy.
@@ -268,9 +267,12 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
   }, [emitSongEnded]);
 
   const handleHlsMediaEnded = useCallback(() => {
+    const song = videoState.nowPlayingData;
+    const active = playbackStateRef.current.nowPlayingData;
+    if (song ? !active || songPlaybackKey(song) !== songPlaybackKey(active) : !!active) return;
     setHlsFinished(true);
     emitSongEnded();
-  }, [emitSongEnded]);
+  }, [emitSongEnded, videoState.nowPlayingData]);
 
   const {
     backupVideoRef,
@@ -279,7 +281,6 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
     handleYouTubeError: fetchBackupVideo,
     handleVideoLoaded: onBackupVideoLoaded,
     handleVideoError,
-    onVideoEnd,
   } = useBackupVideo({
     videoId: queuedVideoId,
     roomId,
@@ -467,7 +468,7 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
     return () => { cancelled = true; };
   }, [roomId, deviceProof, applyHydration]);
 
-  const { handleVideoEnd } = useVideoEvents({
+  useVideoEvents({
     socket,
     roomId,
     videoState,
@@ -476,7 +477,6 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
     setIsChangingSong,
     playerRef,
     backupVideoRef,
-    handleBackupVideoEnd,
     backupState,
     setBackupState,
     hlsOnlyMode: isHlsOnlyMode,
@@ -597,16 +597,18 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
         }
         case YT.ENDED: {
           try {
-            const vid = playerRef.current.getVideoData().video_id;
+            if (event.target !== playerRef.current) break;
+            const vid = event.target.getVideoData().video_id;
             if (vid === FALLBACK_VIDEO_ID && !videoState.nowPlayingData) {
               playerRef.current.seekTo(0, true);
               playerRef.current.playVideo();
               break;
             }
+            if (vid !== videoState.nowPlayingData?.video_id) break;
+            emitSongEnded();
           } catch {
             // ignore
           }
-          handleVideoEnd();
           break;
         }
       }
@@ -614,7 +616,7 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
     [
       socket,
       roomId,
-      handleVideoEnd,
+      emitSongEnded,
       volume,
       videoState.nowPlayingData,
       isChangingSong,
@@ -1124,13 +1126,13 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
               initialPosition={hlsStartRef.current.position}
               volume={volume}
               onLoadedData={onBackupVideoLoaded}
-              onEnded={onVideoEnd}
+              onEnded={handleHlsMediaEnded}
               onError={handleVideoError}
             />
           ) : (
             <video
               ref={backupVideoRef}
-              key={backupState.backupUrl}
+              key={JSON.stringify([backupState.backupUrl, activePlaybackKey])}
               className="absolute inset-0 w-full h-full object-contain"
               autoPlay
               playsInline
@@ -1138,7 +1140,7 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
               disablePictureInPicture
               controlsList="nodownload noplaybackrate nofullscreen"
               onLoadedData={onBackupVideoLoaded}
-              onEnded={onVideoEnd}
+              onEnded={handleBackupVideoEnd}
               onError={handleVideoError}
               preload="auto"
               muted={volume === 0}
@@ -1172,6 +1174,7 @@ const VideoPlayer = ({ deviceProof }: { deviceProof?: string } = {}) => {
           }`}
         >
           <MemoYouTubePlayerIframe
+            key={activePlaybackKey || "waiting"}
             playerRef={playerRef}
             videoId={playerVideoId}
             isFallback={idleScreen}

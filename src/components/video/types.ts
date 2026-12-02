@@ -3,6 +3,7 @@ import { Socket } from "socket.io-client";
 // Interface for Now Playing Data
 export interface NowPlayingData {
   video_id: string;
+  playback_id?: string;
   title: string;
   thumbnail: string;
   author: string;
@@ -30,6 +31,7 @@ export interface VideoEvent {
 // Interface for Play Song Event
 export interface PlaySongEvent {
   video_id: string;
+  playback_id?: string;
   title: string;
   thumbnail: string;
   author: string;
